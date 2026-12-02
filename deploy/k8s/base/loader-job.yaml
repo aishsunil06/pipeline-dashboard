@@ -1,0 +1,66 @@
+# One-shot load. Re-run with:
+#   kubectl -n pipeline delete job/loader --ignore-not-found
+#   kubectl -n pipeline apply -k deploy/k8s/overlays/kind
+#
+# The SQLite source is personal data that does not belong in an image, so it
+# arrives as a mounted volume. In kind that is a hostPath; in a real cluster it
+# would be an object-store download in an init container.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loader
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+      # The Job and the StatefulSet are applied together, so the database is
+      # usually still starting. Wait for it rather than burning the backoff.
+      initContainers:
+        - name: wait-for-db
+          image: postgres:16-alpine
+          command:
+            - sh
+            - -c
+            - |
+              until pg_isready -h db -U pipeline -d pipeline; do
+                echo "waiting for db"
+                sleep 2
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+      containers:
+        - name: loader
+          image: pipeline-dashboard-api:dev
+          command: ["/usr/local/bin/loader"]
+          args: ["-sqlite", "/data/jobs.db"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: pipeline-db
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: source
+              mountPath: /data
+              readOnly: true
+            - name: scratch
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: source
+          hostPath:
+            path: /data/jobs
+            type: Directory
+        - name: scratch
+          emptyDir: {}

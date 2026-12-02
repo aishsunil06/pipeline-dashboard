@@ -1,0 +1,9 @@
+# The loader reads jobs.db straight off the host through a hostPath, and that
+# file is mode 600, so the pod must run as the account that owns it.
+# scripts/kind-up.sh substitutes the placeholder with `id -u` / `id -g`.
+- op: replace
+  path: /spec/template/spec/securityContext/runAsUser
+  value: __LOADER_UID__
+- op: replace
+  path: /spec/template/spec/securityContext/runAsGroup
+  value: __LOADER_GID__

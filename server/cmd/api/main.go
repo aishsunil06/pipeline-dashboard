@@ -41,9 +41,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+
+	// A database that is not up yet is not a reason to exit: /readyz keeps the
+	// instance out of service until the first successful ping, which avoids a
+	// restart loop while the database is still starting.
 	if err := pool.Ping(ctx); err != nil {
-		log.Error("ping", "err", err)
-		os.Exit(1)
+		log.Warn("database not reachable yet; staying out of service", "err", err)
 	}
 
 	srv := &http.Server{
