@@ -26,7 +26,7 @@ number of on-target postings that name at least one keyword the stage adds.
 ## Layout
 
 ```
-server/                 Go 1.22 service
+server/                 Go service
   cmd/api/              the HTTP server
   cmd/loader/           one-shot ETL: SQLite -> PostgreSQL
   internal/store/       every SQL query lives here
@@ -58,7 +58,7 @@ A full reload takes about ten seconds.
 
 ## Running it
 
-Needs Go 1.22+ and PostgreSQL 16. First time:
+Needs Go 1.26+ and PostgreSQL 16. First time:
 
 ```bash
 createdb pipeline                                   # or use your own DSN

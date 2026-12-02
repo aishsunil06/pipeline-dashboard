@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -53,12 +54,23 @@ func main() {
 	dsn := flag.String("dsn", envOr("DATABASE_URL",
 		"postgres://pipeline:pipeline@127.0.0.1:5432/pipeline"), "PostgreSQL connection string")
 	schema := flag.String("schema", "db/schema.sql", "schema to apply before loading")
+	snapshot := flag.Bool("snapshot", true,
+		"copy the SQLite files to a scratch directory before reading them")
 	flag.Parse()
 
 	ctx := context.Background()
 	start := time.Now()
 
-	src, err := sql.Open("sqlite", "file:"+*sqlitePath+"?mode=ro")
+	readPath := *sqlitePath
+	if *snapshot {
+		dir, err := os.MkdirTemp("", "pipeline-snapshot-")
+		must(err)
+		defer os.RemoveAll(dir)
+		readPath, err = copyDatabase(*sqlitePath, dir)
+		must(err)
+	}
+
+	src, err := sql.Open("sqlite", "file:"+readPath+"?mode=ro")
 	must(err)
 	defer src.Close()
 
@@ -137,6 +149,40 @@ func main() {
 
 	fmt.Printf("loaded %d postings, %d matches, %d keywords, %d gate scores in %s\n",
 		len(postings), len(matches), len(keywords), len(gates), time.Since(start).Round(time.Millisecond))
+}
+
+// copyDatabase copies the SQLite database and its write-ahead log sidecars into
+// dir. Opening a live WAL database read-only fails, because SQLite still needs
+// to create the -shm file; copying also keeps the loader off the file the
+// pipeline is writing to.
+func copyDatabase(srcPath, dir string) (string, error) {
+	dst := filepath.Join(dir, filepath.Base(srcPath))
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := copyFile(srcPath+suffix, dst+suffix); err != nil {
+			if suffix != "" && os.IsNotExist(err) {
+				continue // no WAL in use; nothing to copy
+			}
+			return "", err
+		}
+	}
+	return dst, nil
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(to)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func copyIn(ctx context.Context, pool *pgxpool.Pool, table string, cols []string, rows [][]any) {

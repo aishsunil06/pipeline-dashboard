@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/aishsunil06/pipeline-dashboard/server/internal/store"
@@ -33,6 +35,8 @@ func (f *fake) Posting(_ context.Context, id int64) (*store.PostingDetail, error
 	}
 	return &store.PostingDetail{}, nil
 }
+
+func (f *fake) Ping(context.Context) error { return f.err }
 
 func serve(t *testing.T, f *fake, target string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -106,5 +110,24 @@ func TestPostingPassesID(t *testing.T) {
 func TestHealthz(t *testing.T) {
 	if rec := serve(t, &fake{}, "/healthz"); rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", rec.Code)
+	}
+}
+
+func TestReadyzFailsWhenDatabaseIsDown(t *testing.T) {
+	rec := serve(t, &fake{err: errors.New("no connection")}, "/readyz")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", rec.Code)
+	}
+}
+
+func TestMetricsCountsRequests(t *testing.T) {
+	srv := New(&fake{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := srv.Routes()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/meta", nil))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(rec.Body.String(), `pipeline_http_requests_total{method="GET",route="/api/meta",status="200"}`) {
+		t.Error("metrics output is missing the /api/meta counter")
 	}
 }

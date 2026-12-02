@@ -14,6 +14,9 @@ type Store struct{ pool *pgxpool.Pool }
 
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
+// Ping backs the readiness probe.
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
 // ---------------------------------------------------------------- the shapes
 // These mirror web/src/lib/api.ts exactly. Changing one means changing both.
 

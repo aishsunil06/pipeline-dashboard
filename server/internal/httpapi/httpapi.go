@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
 	"github.com/aishsunil06/pipeline-dashboard/server/internal/store"
 )
 
@@ -19,6 +21,7 @@ type Data interface {
 	Stats(ctx context.Context) (*store.Stats, error)
 	Postings(ctx context.Context, q store.Query) (*store.Page[store.PostingBrief], error)
 	Posting(ctx context.Context, id int64) (*store.PostingDetail, error)
+	Ping(ctx context.Context) error
 }
 
 type Server struct {
@@ -30,14 +33,18 @@ func New(s Data, log *slog.Logger) *Server { return &Server{store: s, log: log} 
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/meta", s.meta)
-	mux.HandleFunc("GET /api/stats", s.stats)
-	mux.HandleFunc("GET /api/postings", s.postings)
-	mux.HandleFunc("GET /api/postings/{id}", s.posting)
+	mux.HandleFunc("GET /api/meta", observe("/api/meta", s.meta))
+	mux.HandleFunc("GET /api/stats", observe("/api/stats", s.stats))
+	mux.HandleFunc("GET /api/postings", observe("/api/postings", s.postings))
+	mux.HandleFunc("GET /api/postings/{id}", observe("/api/postings/{id}", s.posting))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	// readyz additionally proves the database is reachable, so Kubernetes can
+	// keep a pod out of the Service until it can actually answer.
+	mux.HandleFunc("GET /readyz", s.readyz)
+	mux.Handle("GET /metrics", promhttp.Handler())
 	return mux
 }
 
@@ -54,6 +61,15 @@ func (s *Server) fail(w http.ResponseWriter, code int, err error) {
 		s.log.Error("request failed", "err", err)
 	}
 	s.write(w, code, map[string]string{"error": http.StatusText(code)})
+}
+
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.Ping(r.Context()); err != nil {
+		s.fail(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ready"))
 }
 
 func (s *Server) meta(w http.ResponseWriter, r *http.Request) {
