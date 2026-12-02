@@ -17,11 +17,11 @@ number of on-target postings that name at least one keyword the stage adds.
 |---|---|---|---|
 | **S1** ✓ | React + TypeScript front end | 195 (16%) | +195 |
 | **S2** ✓ | Go API + PostgreSQL | 334 (27%) | +139 |
-| **S3** | Kubernetes, Terraform, Prometheus/Grafana | 547 (44%) | **+213** |
+| **S3** ✓ | Kubernetes, Terraform, Prometheus/Grafana | 547 (44%) | **+213** |
 | ~~S4~~ | ~~Kafka/Redis~~ — skipped, +14 reach for a lot of work | — | — |
-| **S6** | GitHub Actions, OSS PRs, docs | 731 (59%) | +52 |
+| **S6** | GitHub Actions ✓, OSS PRs, docs | 731 (59%) | +52 |
 
-**S1 and S2 are done.** S3 is next: containers, Terraform and Prometheus/Grafana.
+**S1, S2 and S3 are done**, and CI covers all of it.
 
 ## Layout
 
@@ -36,6 +36,13 @@ web/                    React 19 + TypeScript + Vite
   src/lib/api.ts        the typed contract the service must satisfy
   src/components/       charts (hand-rolled SVG/HTML, no chart library)
   src/views/            Overview, Postings, PostingDetail
+deploy/
+  k8s/base/             kustomize base: StatefulSet, Deployments, load Job
+  k8s/overlays/kind/    local cluster: NodePort, one replica, loader uid
+  k8s/monitoring/       Prometheus and a provisioned Grafana dashboard
+  terraform/            VPC, EKS, RDS, ECR (validated in CI, never applied)
+scripts/kind-up.sh      build, create the cluster, deploy, load
+compose.yaml            the same stack under Docker Compose
 ```
 
 `web/src/lib/api.ts` and `server/internal/store/store.go` describe the same
@@ -89,6 +96,35 @@ DATABASE_URL=postgres://user:pass@host:5432/db go run ./cmd/api -addr 127.0.0.1:
 
 Tests: `cd server && go test ./...`
 
+## Running it in containers
+
+```bash
+docker compose up --build -d
+JOBS_DIR=~/.agent-hub/jobs LOADER_UID=$(id -u) LOADER_GID=$(id -g) \
+  docker compose run --rm loader
+# http://localhost:8080
+```
+
+## Running it on Kubernetes
+
+A local cluster, end to end, with one command:
+
+```bash
+JOBS_DIR=~/.agent-hub/jobs ./scripts/kind-up.sh
+# dashboard  http://localhost:8081
+```
+
+Then the monitoring stack:
+
+```bash
+kubectl apply -k deploy/k8s/monitoring
+kubectl -n pipeline port-forward svc/grafana 3000:3000   # Pipeline API dashboard
+kubectl -n pipeline port-forward svc/prometheus 9090:9090
+```
+
+Prometheus finds the API through `prometheus.io/scrape` annotations rather than
+a hard-coded target, so extra replicas are picked up as they appear.
+
 ## Views
 
 - **Overview** — funnel (seen → scored → gated → applied), match-score
@@ -117,5 +153,11 @@ If you add a fourth categorical hue, re-run the palette validator first.
 - Filters are numbered placeholders and the sort key is an allow-list, so no
   request text reaches SQL.
 - Listing is paged with `id` as a tie-break, so rows cannot shift between pages.
-- The API binds to 127.0.0.1. The posting data is personal; don't expose it.
+- The API binds to 127.0.0.1 outside the cluster. The posting data is personal;
+  don't expose it.
+- Containers run as non-root with all capabilities dropped; the API image is
+  distroless and its root filesystem is read-only.
+- The database is never published: in compose it is only on the internal
+  network, in Kubernetes it is a headless Service, and in Terraform it sits in
+  private subnets reachable only from the node security group.
 - `jobs.db` is not in this repo and must not be committed.

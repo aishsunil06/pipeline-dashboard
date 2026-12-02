@@ -6,3 +6,10 @@ __pycache__/
 *.db-wal
 *.db-shm
 .env
+
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+backend.hcl
