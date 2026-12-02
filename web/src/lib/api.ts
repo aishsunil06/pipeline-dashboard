@@ -1,9 +1,8 @@
 /**
  * Typed client for the pipeline API.
  *
- * This file is the CONTRACT. Stage 1 serves it from api/server.py (read-only
- * SQLite); Stage 2 replaces that with a Go service over PostgreSQL. If the Go
- * service matches these shapes, nothing in the UI changes.
+ * This file is the CONTRACT between the UI and the Go service in server/.
+ * Changing a shape here means changing internal/store/store.go to match.
  */
 
 export type Master = "general" | "cloud" | "ml";

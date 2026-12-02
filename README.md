@@ -15,44 +15,79 @@ number of on-target postings that name at least one keyword the stage adds.
 
 | Stage | Adds | Cumulative reach | Gain |
 |---|---|---|---|
-| **S1** | React + TypeScript front end | 195 (16%) | +195 |
-| **S2** | Go API + PostgreSQL | 334 (27%) | +139 |
+| **S1** ✓ | React + TypeScript front end | 195 (16%) | +195 |
+| **S2** ✓ | Go API + PostgreSQL | 334 (27%) | +139 |
 | **S3** | Kubernetes, Terraform, Prometheus/Grafana | 547 (44%) | **+213** |
 | ~~S4~~ | ~~Kafka/Redis~~ — skipped, +14 reach for a lot of work | — | — |
 | **S6** | GitHub Actions, OSS PRs, docs | 731 (59%) | +52 |
 
-**S1 is done.** S2 replaces `api/server.py` with a Go service over PostgreSQL.
+**S1 and S2 are done.** S3 is next: containers, Terraform and Prometheus/Grafana.
 
 ## Layout
 
 ```
-api/server.py     read-only JSON API over jobs.db   (S1 placeholder; Go replaces it in S2)
-web/              React 19 + TypeScript + Vite
-  src/lib/api.ts  the typed contract both back ends must satisfy
-  src/components/ charts (hand-rolled SVG/HTML, no chart library)
-  src/views/      Overview, Postings, PostingDetail
+server/                 Go 1.22 service
+  cmd/api/              the HTTP server
+  cmd/loader/           one-shot ETL: SQLite -> PostgreSQL
+  internal/store/       every SQL query lives here
+  internal/httpapi/     routing, query parsing, JSON
+  db/schema.sql         the schema the loader applies
+web/                    React 19 + TypeScript + Vite
+  src/lib/api.ts        the typed contract the service must satisfy
+  src/components/       charts (hand-rolled SVG/HTML, no chart library)
+  src/views/            Overview, Postings, PostingDetail
 ```
 
-`src/lib/api.ts` is the contract. If the Go service in S2 returns these shapes,
-no front-end code changes.
+`web/src/lib/api.ts` and `server/internal/store/store.go` describe the same
+shapes. Change one and you change the other.
+
+## The data
+
+The pipeline keeps its scoring results as JSON blobs on the posting row. The
+loader splits them into real tables, so the dashboard's aggregates are ordinary
+SQL rather than scans of JSON arrays:
+
+| Table | Rows | What it holds |
+|---|---|---|
+| `postings` | 40,113 | company, title, locations, status, apply state |
+| `matches` | 4,938 | best-fitting master and its 0-100 keyword score |
+| `match_keywords` | 87,147 | one row per frozen keyword, met / partial / missing |
+| `gate_scores` | 183 | reviewer's ATS and Human halves, with `total` a stored generated column |
+
+A full reload takes about ten seconds.
 
 ## Running it
 
-Two processes. From the repo root:
+Needs Go 1.22+ and PostgreSQL 16. First time:
 
 ```bash
-python3 api/server.py            # :8787, opens jobs.db read-only (mode=ro)
+createdb pipeline                                   # or use your own DSN
+cd server && go run ./cmd/loader -sqlite ~/.agent-hub/jobs/jobs.db
+```
+
+Then, from the repo root:
+
+```bash
+./run.sh          # API on :8787, web dev server on :5173
+```
+
+Or the two halves separately:
+
+```bash
+cd server && go run ./cmd/api      # :8787
 cd web && npm install && npm run dev   # :5173, proxies /api to 8787
 ```
 
 Then open http://localhost:5173. Routes are hash-based and shareable:
 `#/overview`, `#/postings`, `#/posting/<id>`.
 
-Point it at a different database with `--db`:
+Both commands take `-dsn`, and honour `DATABASE_URL`:
 
 ```bash
-python3 api/server.py --db /path/to/jobs.db --port 8787
+DATABASE_URL=postgres://user:pass@host:5432/db go run ./cmd/api -addr 127.0.0.1:9000
 ```
+
+Tests: `cd server && go test ./...`
 
 ## Views
 
@@ -77,6 +112,10 @@ If you add a fourth categorical hue, re-run the palette validator first.
 
 ## Notes
 
-- The API never writes. It opens SQLite with `mode=ro` and serves JSON only.
-- It binds to 127.0.0.1. The posting data is personal; don't expose it.
+- The API is read-only: it issues no INSERT, UPDATE or DELETE. Only the loader
+  writes, and it reads its SQLite source with `mode=ro`.
+- Filters are numbered placeholders and the sort key is an allow-list, so no
+  request text reaches SQL.
+- Listing is paged with `id` as a tie-break, so rows cannot shift between pages.
+- The API binds to 127.0.0.1. The posting data is personal; don't expose it.
 - `jobs.db` is not in this repo and must not be committed.
